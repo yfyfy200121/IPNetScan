@@ -1,8 +1,22 @@
 # IPNetScan — IP 网段存活扫描工具
 
+![version](https://img.shields.io/badge/version-1.4.0-blue)
+![license](https://img.shields.io/badge/license-MIT-green)
+![platform](https://img.shields.io/badge/platform-Windows-0078D4)
+![language](https://img.shields.io/badge/language-C%2B%2B%20%2F%20Qt-orange)
+
 基于 C++ / Qt 开发的局域网 IP 存活扫描工具，参考 nmap 的探测原理与
 SoftPerfect NetScan 的交互形态，面向公司运维场景：**快速摸清网段内
 哪些 IP 在线、是什么设备**。
+
+> ⚠️ **用途与免责声明**：本工具仅用于你**拥有合法管理权限**的网络。
+> 请遵守当地法律法规，勿对未授权网络进行扫描。使用者须自行承担一切
+> 因不当使用产生的法律与合规责任。
+
+## 界面预览
+
+![IPNetScan 扫描界面](docs/screenshot.png)
+
 
 ## 核心特性
 
