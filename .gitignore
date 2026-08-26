@@ -1,0 +1,29 @@
+# WorkBuddy runtime / memory
+.workbuddy/
+
+# Build outputs
+build/
+build-*/
+.tmp/
+*.log
+
+# Release artifacts
+*.zip
+package-*/
+release/
+
+# IDE
+.vscode/
+.idea/
+*.user
+
+# Qt/CMake
+CMakeLists.txt.user
+compile_commands.json
+
+# User-specific data
+remarks.json
+
+# OS metadata
+.DS_Store
+Thumbs.db
