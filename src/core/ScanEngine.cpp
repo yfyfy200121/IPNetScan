@@ -195,10 +195,17 @@ void ScanEngine::mergeSnmpArp()
     //      开放 SNMP 的管理设备，正是 nmap snmp-arp 脚本的做法）----
     const quint32 net = m_ips.first() & 0xFFFFFF00u;
     QVector<quint32> candidates;
-    candidates << (net | 1);        // 常见网关/核心设备 .1
-    candidates << (net | 254);      // 常见备用管理地址 .254
+
+    // 跨网段补全关键：本机默认网关通常是核心三层交换机，持有所有 VLAN 的
+    // ARP 表。优先查询它（而非仅目标网段的 .1/.254），才能拿到目标网段 MAC。
+    const QVector<quint32> gws = ArpCache::defaultGateways();
+    for (quint32 g : gws)
+        candidates << g;
+
     if (m_opt.snmpServer != 0)
         candidates << m_opt.snmpServer; // 用户手动指定的核心交换机管理 IP
+    candidates << (net | 1);        // 目标网段常见网关/核心设备 .1
+    candidates << (net | 254);      // 目标网段常见备用管理地址 .254
     // 目标内 TTL>=250 的主机（网络设备/交换机特征）
     for (auto it = m_results.cbegin(); it != m_results.cend(); ++it) {
         if (it->ttl >= 250)

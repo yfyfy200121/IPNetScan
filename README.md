@@ -1,6 +1,6 @@
 # IPNetScan — IP 网段存活扫描工具
 
-![version](https://img.shields.io/badge/version-1.4.0-blue)
+![version](https://img.shields.io/badge/version-1.4.1-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![platform](https://img.shields.io/badge/platform-Windows-0078D4)
 ![language](https://img.shields.io/badge/language-C%2B%2B%20%2F%20Qt-orange)
@@ -35,6 +35,7 @@ IPNetScan 是面向运维日常巡检的局域网存活扫描器。它把 nmap �
 ## 目录
 
 - [核心特性](#核心特性)
+- [跨网段 MAC 补全](#跨网段-mac-补全)
 - [目标语法](#目标语法)
 - [构建](#构建)
 - [CLI 用法](#cli-用法)
@@ -62,6 +63,26 @@ IPNetScan 是面向运维日常巡检的局域网存活扫描器。它把 nmap �
   跨扫描保留（无 MAC 的主机自动按 IP 兜底），备注列支持双击直接改
 - **附赠 CLI**（`netscan-cli`）：表格 / JSON / CSV 三种输出，便于
   脚本化巡检
+
+## 跨网段 MAC 补全（SNMP）
+
+ARP 是二层协议，**本机 ARP 表只能解析本机所在广播域（同网段）的 MAC**。
+因此跨网段扫描（例如从 `192.168.80.x` 扫 `192.168.53.x`）时，本机 ARP 永远
+拿不到对方网段 MAC —— 这是 TCP/IP 固有限制，并非工具 bug。
+
+要拿跨网段 MAC，唯一可靠的途径是 **SNMP 查询核心三层交换机的 ARP 表**
+（`ipNetToMediaTable`）。工具已内置该能力：
+
+- **自动发现**：扫描时自动把**本机默认网关**加入 SNMP 候选（核心三层交换机
+  几乎就是默认网关，持有所有 VLAN 的 ARP 表），并额外尝试目标网段 `.1` / `.254`
+  及扫描中 TTL≥250 的"类网络设备"主机。
+- **团体字**：默认依次尝试 `public` / `private`；若公司改过团体字，请在 GUI
+  的「SNMP community」框填写，或 CLI 用 `--snmp-community <团体字>`。
+- **手动指定核心交换机**：若自动发现仍拿不到，用 GUI「SNMP 服务器」框或
+  CLI `--snmp-server <管理IP>` 直接指定核心 / 汇聚交换机管理 IP。
+
+前提：核心交换机需开启 SNMP（UDP 161）且本机可路由访问其管理 IP；
+否则跨网段 MAC 将无法补全（仅能拿到本机网段内的）。
 
 ## 目标语法
 
@@ -105,6 +126,9 @@ netscan-cli [选项] <目标...>
   --no-arp              跳过 ARP 合并
   --no-dns              跳过反向 DNS
   --no-netbios          跳过 NetBIOS 探测（UDP 137）
+  --no-snmp             跳过 SNMP 网关 ARP 查询（跨网段 MAC）
+  --snmp-community <c>  SNMP 团体字（默认自动试 public/private）
+  --snmp-server <ip>    手动指定 SNMP 服务器（核心交换机管理 IP）
   --ports <list>        TCP 端口探测，如 80,443,3389
   --port-timeout <ms>   端口探测超时（默认 300）
   --csv <file>          导出 CSV

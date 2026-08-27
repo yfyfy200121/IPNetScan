@@ -56,7 +56,7 @@
 static void printHelp()
 {
     fputs(
-        "netscan-cli 1.4.0 - IP 网段存活扫描（ICMP + ARP，无需管理员权限）\n"
+        "netscan-cli 1.4.1 - IP 网段存活扫描（ICMP + ARP，无需管理员权限）\n"
         "\n"
         "用法: netscan-cli [选项] <目标...>\n"
         "\n"
@@ -132,7 +132,7 @@ int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("netscan-cli"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("1.4.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("1.4.1"));
 
     QTextStream out(stdout);
     QTextStream err(stderr);

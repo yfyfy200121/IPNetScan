@@ -22,4 +22,9 @@ class ArpCache
 public:
     // 返回 ip -> ArpEntry 映射；失败时返回空表
     static QHash<quint32, ArpEntry> snapshot();
+
+    // 返回本机所有 IPv4 默认网关（0.0.0.0/0 的下一跳）。
+    // 企业网中默认网关几乎就是核心三层交换机，持有所有 VLAN 的 ARP 表，
+    // 是跨网段补全 MAC 时最该优先查询 SNMP 的设备。
+    static QVector<quint32> defaultGateways();
 };
