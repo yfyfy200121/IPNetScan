@@ -116,7 +116,20 @@ bool PingTask::pingOne(quint32 ip, PingResult &out)
     return out.alive;
 }
 
-#else // Linux / macOS：无特权 ICMP DGRAM socket
+#else // Linux / macOS：无特权 ICMP DGRAM socket，失败回退 SOCK_RAW（需 root/cap_net_raw）
+
+// ICMP 校验和（RFC 1071）：SOCK_RAW 模式下必须自行计算
+static unsigned short icmpChecksum(const unsigned char *data, int len)
+{
+    unsigned int sum = 0;
+    for (int i = 0; i + 1 < len; i += 2)
+        sum += (data[i] << 8) | data[i + 1];
+    if (len & 1)
+        sum += data[len - 1] << 8;
+    while (sum >> 16)
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    return static_cast<unsigned short>(~sum);
+}
 
 bool PingTask::pingOne(quint32 ip, PingResult &out)
 {
@@ -124,8 +137,14 @@ bool PingTask::pingOne(quint32 ip, PingResult &out)
     out.rttMs = 0;
     out.ttl = 0;
 
+    // 优先无特权 DGRAM（内核 ping_group_range 允许时）；
+    // 失败（EACCES/EPERM，如 WSL 默认 ping_group_range=1 0）回退 SOCK_RAW
     int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
-    if (fd < 0) return false;
+    const bool isRaw = (fd < 0);
+    if (isRaw) {
+        fd = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
+        if (fd < 0) return false;
+    }
 
     struct sockaddr_in sa{};
     sa.sin_family = AF_INET;
@@ -134,16 +153,19 @@ bool PingTask::pingOne(quint32 ip, PingResult &out)
     struct timespec t0{}, t1{};
     clock_gettime(CLOCK_MONOTONIC, &t0);
 
-    // ICMP echo：type=8 code=0，校验和留 0（DGRAM ping socket 由内核计算）
+    // ICMP echo：type=8 code=0；DGRAM 由内核算校验和，RAW 自行计算
     unsigned char pkt[8 + 32]{};
     pkt[0] = 8;
     pkt[1] = 0;
-    pkt[2] = 0;
-    pkt[3] = 0;
     pkt[4] = static_cast<unsigned char>(m_runId & 0xFF); // id
-    pkt[5] = 0;
+    pkt[5] = static_cast<unsigned char>((m_runId >> 8) & 0xFF);
     pkt[6] = 1; // seq
     pkt[7] = 0;
+    if (isRaw) {
+        const unsigned short ck = icmpChecksum(pkt, int(sizeof(pkt)));
+        pkt[2] = static_cast<unsigned char>(ck >> 8);
+        pkt[3] = static_cast<unsigned char>(ck & 0xFF);
+    }
 
     if (sendto(fd, pkt, sizeof(pkt), 0, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
         ::close(fd);
@@ -162,10 +184,26 @@ bool PingTask::pingOne(quint32 ip, PingResult &out)
     clock_gettime(CLOCK_MONOTONIC, &t1);
     ::close(fd);
 
-    if (got >= 8 && buf[0] == 0) { // echo reply
-        out.alive = true;
-        out.rttMs = quint32((t1.tv_sec - t0.tv_sec) * 1000
-                            + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+    if (got <= 0) return false;
+
+    // DGRAM 返回纯 ICMP；RAW 返回 IP 头 + ICMP，需跳过 IP 头长度
+    const unsigned char *icmp = buf;
+    int icmpLen = int(got);
+    if (isRaw) {
+        if (got < 20) return false;
+        const int ihl = (buf[0] & 0x0F) * 4;
+        if (got < ihl + 8) return false;
+        icmp = buf + ihl;
+        icmpLen = int(got) - ihl;
+    }
+    if (icmpLen < 8 || icmp[0] != 0) return false; // type 0 = echo reply
+
+    out.alive = true;
+    out.rttMs = quint32((t1.tv_sec - t0.tv_sec) * 1000
+                        + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+    if (isRaw && got >= 28) {
+        // RAW 模式 TTL 在 IP 头偏移 8
+        out.ttl = buf[8];
     }
     return out.alive;
 }
