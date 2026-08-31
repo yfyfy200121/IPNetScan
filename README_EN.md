@@ -1,6 +1,6 @@
 # IPNetScan — LAN IP Alive-Scanning Tool
 
-![version](https://img.shields.io/badge/version-1.4.1-blue)
+![version](https://img.shields.io/badge/version-1.4.2-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![platform](https://img.shields.io/badge/platform-Windows-0078D4)
 ![language](https://img.shields.io/badge/language-C%2B%2B%20%2F%20Qt-orange)
