@@ -22,6 +22,7 @@ add_library(netscan_core STATIC
     src/core/SnmpArp.cpp
     src/core/ScanEngine.cpp
     src/core/RemarkStore.cpp
+    src/core/Ipv6Discovery.cpp
     resources/resources.qrc
 )
 target_include_directories(netscan_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

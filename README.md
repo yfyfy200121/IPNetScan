@@ -35,6 +35,7 @@ IPNetScan 是面向运维日常巡检的局域网存活扫描器。它把 nmap �
 ## 目录
 
 - [核心特性](#核心特性)
+- [IPv6 发现](#ipv6-发现)
 - [跨网段 MAC 补全](#跨网段-mac-补全)
 - [目标语法](#目标语法)
 - [构建](#构建)
@@ -63,6 +64,33 @@ IPNetScan 是面向运维日常巡检的局域网存活扫描器。它把 nmap �
   跨扫描保留（无 MAC 的主机自动按 IP 兜底），备注列支持双击直接改
 - **附赠 CLI**（`netscan-cli`）：表格 / JSON / CSV 三种输出，便于
   脚本化巡检
+- **IPv6 发现**：IPv6 子网地址空间达 2^64，无法像 IPv4 那样"扫整个网段"。
+  改用"发现"范式——NDP 邻居缓存（零流量读取本机 IPv6 邻居表）与多播
+  ICMPv6（`ff02::1` 一发即可收到同链路所有主机回应）双路并发，快速列出
+  链路内存活的 IPv6 主机及其 MAC（详见 [IPv6 发现](#ipv6-发现)）
+
+## IPv6 发现
+
+IPv6 的 `/64` 子网有 2^64 个地址，沿用 IPv4「扫整个网段」的思路完全不可行
+（即便 10 亿包/秒也要约 584 年）。因此 IPv6 采用**「发现」而非「扫荡」**的范式，
+走两条**极低流量**路径：
+
+- **NDP 邻居缓存（零流量）**：读取本机 IPv6 邻居表
+  `GetIpNetTable2(AF_INET6)`，等价于 IPv4 的 ARP 表，可直接拿到
+  `IPv6 + MAC + 接口索引`，**完全不发包**，最安全。
+- **多播 ICMPv6（1 个包发现同链路全部主机）**：向 `ff02::1`
+  （链路本地范围内所有节点）发 1 个 echo request，同链路所有主机会各自回
+  echo reply；Windows 侧用 `Icmp6SendEcho2` + `Icmp6ParseReplies` 收集多个回应。
+
+关键约束：ICMPv6 必须显式指定**源地址**，且对 link-local 目标必须带正确的
+`sin6_scope_id`（接口索引），否则发包直接失败——这与 IPv4 不同。本模块只负责
+「发现存活的 IPv6 主机」，**不改动任何 IPv4 链路**，避免回归风险。
+
+CLI 启用：加 `--ipv6` 即可（目标可空，自动发现本机所有 IPv6 接口）；
+`--ipv6-mode ndp|multicast|both`（默认 `both`，两种都做）。JSON 输出会额外带
+`ipv6Hosts` / `ipv6Alive` 字段，便于自动化消费。
+
+> 注：IPv6 发现目前为 **Windows 实现**（依赖 `GetIpNetTable2` 与 `Icmp6SendEcho2`）。
 
 ## 跨网段 MAC 补全（SNMP）
 
@@ -134,6 +162,8 @@ netscan-cli [选项] <目标...>
   --csv <file>          导出 CSV
   --json                JSON 输出（管道/自动化消费）
   --progress            进度输出到 stderr
+  --ipv6                启用 IPv6 发现（NDP 邻居缓存 + 多播 ICMPv6）
+  --ipv6-mode <mode>    ndp（零流量读邻居缓存）/ multicast（多播探测）/ both（默认）
 ```
 
 示例：
@@ -142,6 +172,8 @@ netscan-cli [选项] <目标...>
 netscan-cli 192.168.1.0/24
 netscan-cli --json --ports 80,443,3389 10.0.0.1-254
 netscan-cli --csv out.csv 172.16.0.0/22
+netscan-cli --ipv6                                  # 仅 IPv6 发现（目标可空）
+netscan-cli --ipv6 --ipv6-mode ndp 192.168.1.0/24   # IPv4 + IPv6 并行扫描
 ```
 
 ## 架构一览
@@ -153,6 +185,7 @@ src/
 │   ├── PingTask             ICMP 扫荡 + 富化任务（QRunnable）
 │   ├── ArpCache             系统 ARP 表快照（Windows/Linux）
 │   ├── MacVendor            OUI 厂商匹配（9/8/7/6 位前缀降序）
+│   ├── Ipv6Discovery       IPv6 发现（NDP 邻居缓存 + 多播 ICMPv6）
 │   └── ScanEngine           三阶段编排 + 并发/取消控制
 └── ui/
     ├── HostTableModel       结果网格模型（按 IP 有序 + 数值排序角色）

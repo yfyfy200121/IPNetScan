@@ -211,17 +211,32 @@ void ScanEngine::mergeSnmpArp()
         if (it->ttl >= 250)
             candidates.append(it.key());
     }
-    std::sort(candidates.begin(), candidates.end());
-    candidates.erase(std::unique(candidates.begin(), candidates.end()),
-                     candidates.end());
-    if (candidates.size() > 8)
-        candidates.resize(8); // 防御：最多试 8 个设备
+    // 保序去重：这里**不能**用 std::sort，否则会按 IP 数值重排，把"默认网关
+    // 优先"的顺序打乱（net|.1 会排到真正的默认网关前面）。原来的实现正是
+    // 被 sort 破坏了优先级，在只试前 2 台时会先试错设备。
+    QVector<quint32> uniq;
+    uniq.reserve(candidates.size());
+    for (quint32 c : candidates) {
+        if (!uniq.contains(c))
+            uniq.append(c);
+    }
+    candidates = uniq;
 
+    // 防扫描收敛：原实现最多 8 台设备 × 3 个 community × 每台 200 次 GETNEXT
+    // ≈ 4800 次请求，对核心交换机连续猛打，极易触发内网防扫描把本机拉黑
+    //（表现为"一扫就断网"）。候选已按"默认网关优先"排序，取前 N 台
+    //（默认 2，可调）即可覆盖绝大多数场景。
+    const int maxDev = qBound(1, m_opt.snmpMaxDevices, 8);
+    if (candidates.size() > maxDev)
+        candidates.resize(maxDev);
+
+    // 同样收敛 community：多数设备用 public，不再自动追加 private。
+    // 若确用 private，由用户通过 --snmp-community 显式指定。
     QStringList communities;
     if (!m_opt.snmpCommunity.isEmpty())
         communities << m_opt.snmpCommunity;
-    communities << QStringLiteral("public");
-    communities << QStringLiteral("private");
+    else
+        communities << QStringLiteral("public");
 
     for (quint32 dev : candidates) {
         for (const QString &community : communities) {
@@ -304,6 +319,7 @@ void ScanEngine::runEnrichPhase()
                                     m_opt.portTimeoutMs,
                                     m_opt.doResolveNetbios,
                                     m_opt.netbiosTimeoutMs,
+                                    m_opt.doProbeSmb,
                                     m_abort);
         connect(task, &EnrichTask::enrichReady,
                 this, &ScanEngine::onEnrichResult, Qt::QueuedConnection);

@@ -18,7 +18,11 @@ struct ScanOptions {
     bool doArpMerge = true;         // ARP 表合并阶段
     bool doResolveNames = true;     // 反向 DNS
     bool doResolveNetbios = true;   // NetBIOS 探测（UDP 137）
+    bool doProbeSmb = true;         // SMB2 协商探测（TCP 445，高安全风险通道）
     bool doSnmpArp = true;          // SNMP 查询网关 ARP 表（跨网段 MAC）
+    int snmpMaxDevices = 3;         // SNMP 最多尝试的设备台数（防扫描收敛：设备越多
+                                    // 越容易拿全 MAC，但请求量线性上升、触发防扫描
+                                    // 被拉黑的风险越高；3 默认，可调至 1-8）
     QString snmpCommunity;          // SNMP community（空 = 自动试 public）
     quint32 snmpServer = 0;         // SNMP 服务器手动指定（0 = 自动发现）
     int snmpTimeoutMs = 1000;       // 单次 SNMP 请求超时
@@ -30,8 +34,9 @@ struct ScanOptions {
     bool operator==(const ScanOptions &o) const {
         return timeoutMs == o.timeoutMs && maxThreads == o.maxThreads
             && doArpMerge == o.doArpMerge && doResolveNames == o.doResolveNames
-            && doResolveNetbios == o.doResolveNetbios
-            && doSnmpArp == o.doSnmpArp && snmpCommunity == o.snmpCommunity
+            && doResolveNetbios == o.doResolveNetbios && doProbeSmb == o.doProbeSmb
+            && doSnmpArp == o.doSnmpArp && snmpMaxDevices == o.snmpMaxDevices
+            && snmpCommunity == o.snmpCommunity
             && snmpServer == o.snmpServer
             && probePorts == o.probePorts && portTimeoutMs == o.portTimeoutMs
             && netbiosTimeoutMs == o.netbiosTimeoutMs

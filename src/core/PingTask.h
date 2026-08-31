@@ -92,6 +92,7 @@ public:
                int portTimeoutMs,
                bool resolveNetbios,
                int netbiosTimeoutMs,
+               bool probeSmb,
                AtomicFlag abortFlag);
     ~EnrichTask() override;
 
@@ -120,5 +121,6 @@ private:
     int m_portTimeoutMs = 300;
     bool m_resolveNetbios = true;
     int m_netbiosTimeoutMs = 1500;
+    bool m_probeSmb = true;     // SMB2 协商探测（TCP 445）；高安全风险通道
     AtomicFlag m_abort;
 };

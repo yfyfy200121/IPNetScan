@@ -217,7 +217,7 @@ bool PingTask::pingOne(quint32 ip, PingResult &out)
 EnrichTask::EnrichTask(int runId, const HostInfo &host, bool resolveNames,
                        const QVector<int> &ports, int portTimeoutMs,
                        bool resolveNetbios, int netbiosTimeoutMs,
-                       AtomicFlag abortFlag)
+                       bool probeSmb, AtomicFlag abortFlag)
     : QObject(nullptr)
     , QRunnable()
     , m_runId(runId)
@@ -227,6 +227,7 @@ EnrichTask::EnrichTask(int runId, const HostInfo &host, bool resolveNames,
     , m_portTimeoutMs(portTimeoutMs)
     , m_resolveNetbios(resolveNetbios)
     , m_netbiosTimeoutMs(netbiosTimeoutMs)
+    , m_probeSmb(probeSmb)
     , m_abort(abortFlag)
 {
     setAutoDelete(true);
@@ -265,7 +266,13 @@ void EnrichTask::run()
     QString nbName, role, nbMac;
     if (m_resolveNetbios) {
         if (m_abort && m_abort->load(std::memory_order_relaxed)) return;
-        const NetbiosInfo nb = NetbiosProbe::query(m_host.ip, m_netbiosTimeoutMs);
+        NetbiosInfo nb = NetbiosProbe::query(m_host.ip, m_netbiosTimeoutMs);
+        // UDP 137 是丢包重灾区，偶发一次不响应会导致 MAC 缺失（实测同一批
+        // 主机两次扫描时有时无）。未响应时重试一次，显著提升 MAC 命中率。
+        if (!nb.responded
+            && !(m_abort && m_abort->load(std::memory_order_relaxed))) {
+            nb = NetbiosProbe::query(m_host.ip, m_netbiosTimeoutMs);
+        }
         if (nb.responded) {
             nbName = nb.nbName;
             role = nb.role;
@@ -278,8 +285,10 @@ void EnrichTask::run()
 
     // SMB2 协商探测（TCP 445）：即使 NetBIOS 被禁用，Windows 文件共享
     // 服务也必然响应 SMB2 NEGOTIATE，可直接返回机器名 + 精确系统版本
+    // ⚠ 高安全风险通道：对每台存活主机连 445 是最典型的"SMB 端口扫描"特征，
+    //   极易被内网安全设备判定为攻击。安全模式下通过 --no-smb 关闭。
     QString smbName, smbOs;
-    if (m_resolveNetbios || m_resolveNames) {
+    if (m_probeSmb && (m_resolveNetbios || m_resolveNames)) {
         if (m_abort && m_abort->load(std::memory_order_relaxed)) return;
         const int smbTimeout = qMax(300, m_portTimeoutMs);
         probeSmb(m_host.ip, smbTimeout, &smbName, &smbOs);

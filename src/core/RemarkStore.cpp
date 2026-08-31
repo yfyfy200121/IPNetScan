@@ -63,26 +63,22 @@ void RemarkStore::set(const QString &mac, const QString &text)
 
 QString RemarkStore::remark(const QString &mac, const QString &ip) const
 {
-    // MAC 优先（跨 IP 稳定关联）；无 MAC 时退化为按 IP 兜底
-    if (!mac.isEmpty()) {
-        const QString v = m_map.value(mac.toUpper());
-        if (!v.isEmpty()) return v;
-    }
-    if (!ip.isEmpty())
-        return m_map.value(QStringLiteral("ip:") + ip.toLower());
-    return QString();
+    // 纯 MAC 关联：备注只跟随探测到的 MAC 地址。
+    // 不做 IP 兜底 —— 用户的 remarks.json 是“设备表”，IP 会变、MAC 才是设备身份；
+    // 若按 IP 匹配，换 IP 或 DHCP 变动就会张冠李戴（用户明确要求：不要按表的 IP 匹配）。
+    // 探测不到 MAC 的主机（如禁 ICMP / ARP 拿不到）就没有备注，属预期行为。
+    Q_UNUSED(ip);
+    if (mac.isEmpty()) return QString();
+    return m_map.value(mac.toUpper());
 }
 
 void RemarkStore::set(const QString &mac, const QString &ip, const QString &text)
 {
+    // 同上：只以 MAC 为键写入，不再按 IP 存兜底键
+    Q_UNUSED(ip);
+    if (mac.isEmpty()) return;
     const QString t = text.trimmed();
-    if (!mac.isEmpty()) {
-        const QString key = mac.toUpper();
-        if (t.isEmpty()) m_map.remove(key);
-        else m_map.insert(key, t);
-    } else if (!ip.isEmpty()) {
-        const QString key = QStringLiteral("ip:") + ip.toLower();
-        if (t.isEmpty()) m_map.remove(key);
-        else m_map.insert(key, t);
-    }
+    const QString key = mac.toUpper();
+    if (t.isEmpty()) m_map.remove(key);
+    else m_map.insert(key, t);
 }

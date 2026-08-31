@@ -52,6 +52,7 @@
 #include "core/ScanEngine.h"
 #include "core/MacVendor.h"
 #include "core/RemarkStore.h"
+#include "core/Ipv6Discovery.h"
 
 static void printHelp()
 {
@@ -69,7 +70,11 @@ static void printHelp()
         "  --no-arp              跳过 ARP 合并阶段\n"
         "  --no-dns              跳过反向 DNS 解析\n"
         "  --no-netbios          跳过 NetBIOS 探测（UDP 137）\n"
+        "  --no-smb              跳过 SMB2 协商探测（TCP 445；对每台主机连 445\n"
+        "                         是最典型的端口扫描特征，安全模式下默认关闭）\n"
         "  --no-snmp             跳过 SNMP 网关 ARP 查询（跨网段 MAC）\n"
+        "  --snmp-max-devices <n> SNMP 最多尝试的设备台数（1-8，默认 2；越大越容易\n"
+        "                         拿全 MAC，但请求量上升、断网风险越高）\n"
         "  --snmp-community <c>  SNMP community（默认自动试 public/private）\n"
         "  --snmp-server <ip>    手动指定 SNMP 服务器（核心交换机管理 IP，\n"
         "                         默认自动发现 .1/.254/高TTL设备）\n"
@@ -79,6 +84,10 @@ static void printHelp()
         "  --csv <file>          导出 CSV（UTF-8 BOM）\n"
         "  --json                以 JSON 输出结果\n"
         "  --progress            进度输出到 stderr\n"
+        "  --ipv6                启用 IPv6 发现（NDP 邻居缓存 + 多播 ICMPv6）\n"
+        "  --ipv6-mode <mode>    ndp（零流量读邻居缓存）/ multicast（多播探测）\n"
+        "                        / both（默认，先多播再读缓存）\n"
+        "                        IPv6 不按网段扫荡（/64 有 2^64 个地址）\n"
         "  -h, --help            显示本帮助\n",
         stdout);
 }
@@ -154,6 +163,8 @@ int main(int argc, char *argv[])
     bool jsonOutput = false;
     bool vendorDiag = false;
     bool showProgress = false;
+    bool ipv6Enable = false;
+    QString ipv6Mode = QStringLiteral("both");
 
     int i = 0;
     while (i < rawArgs.size()) {
@@ -172,8 +183,22 @@ int main(int argc, char *argv[])
             opt.doResolveNames = false;
         } else if (a == QStringLiteral("--no-netbios")) {
             opt.doResolveNetbios = false;
+        } else if (a == QStringLiteral("--no-smb")) {
+            opt.doProbeSmb = false;
         } else if (a == QStringLiteral("--no-snmp")) {
             opt.doSnmpArp = false;
+        } else if (a == QStringLiteral("--snmp-max-devices")) {
+            if (++i >= rawArgs.size()) {
+                err << QStringLiteral("错误: --snmp-max-devices 需要参数\n");
+                return 1;
+            }
+            bool ok = false;
+            const int n = rawArgs.at(i).toInt(&ok);
+            if (!ok || n < 1 || n > 8) {
+                err << QStringLiteral("错误: --snmp-max-devices 范围 1-8\n");
+                return 1;
+            }
+            opt.snmpMaxDevices = n;
         } else if (a == QStringLiteral("--snmp-community")) {
             if (++i >= rawArgs.size()) {
                 err << QStringLiteral("错误: --snmp-community 需要参数\n");
@@ -236,6 +261,20 @@ int main(int argc, char *argv[])
             csvPath = rawArgs.at(i);
         } else if (a == QStringLiteral("--vendor-check")) {
             vendorDiag = true;
+        } else if (a == QStringLiteral("--ipv6")) {
+            ipv6Enable = true;
+        } else if (a == QStringLiteral("--ipv6-mode")) {
+            if (++i >= rawArgs.size()) {
+                err << QStringLiteral("错误: --ipv6-mode 需要参数\n");
+                return 1;
+            }
+            ipv6Mode = rawArgs.at(i).toLower();
+            if (ipv6Mode != QStringLiteral("ndp")
+                && ipv6Mode != QStringLiteral("multicast")
+                && ipv6Mode != QStringLiteral("both")) {
+                err << QStringLiteral("错误: --ipv6-mode 只能是 ndp / multicast / both\n");
+                return 1;
+            }
         } else if (a.startsWith(QStringLiteral("--"))) {
             err << QStringLiteral("错误: 未知选项 ") << a
                 << QStringLiteral("\n（--help 查看用法）\n");
@@ -249,7 +288,8 @@ int main(int argc, char *argv[])
 
     // i..end 全部是目标
     QString targets = rawArgs.mid(i).join(QStringLiteral(" ")).trimmed();
-    if (targets.isEmpty()) {
+    // IPv6 发现不依赖网段目标（/64 无法暴力扫），因此 --ipv6 时允许目标为空
+    if (targets.isEmpty() && !ipv6Enable) {
         err << QStringLiteral("错误: 缺少扫描目标\n（--help 查看用法）\n");
         return 1;
     }
@@ -309,17 +349,20 @@ int main(int argc, char *argv[])
                          });
     }
 
-    QEventLoop loop;
-    QTimer::singleShot(0, &loop, [&]() {
-        engine.start(targets, opt);
-        // start 同步校验目标，error 信号发出后 exitCode 已置 1
-        if (exitCode != 0)
-            QCoreApplication::exit(1);
-    });
-    loop.exec();
+    // IPv4 扫描链路（--ipv6 且不传目标时跳过，两条链路互不干扰）
+    if (!targets.isEmpty()) {
+        QEventLoop loop;
+        QTimer::singleShot(0, &loop, [&]() {
+            engine.start(targets, opt);
+            // start 同步校验目标，error 信号发出后 exitCode 已置 1
+            if (exitCode != 0)
+                QCoreApplication::exit(1);
+        });
+        loop.exec();
 
-    if (exitCode != 0)
-        return exitCode;
+        if (exitCode != 0)
+            return exitCode;
+    }
 
     if (showProgress)
         err << "\n";
@@ -327,6 +370,53 @@ int main(int argc, char *argv[])
 
     // ---- 输出 ----
     const QHash<quint32, HostInfo> &results = engine.results();
+
+    // ---- IPv6 发现（独立于 IPv4 链路，不改动任何 IPv4 逻辑）----
+    // /64 有 2^64 个地址，扫荡不可行，因此走"发现"而非"扫描"：
+    //   ① 向 ff02::1 发 1 个多播 echo，同链路主机回应并顺带填充本机 NDP 邻居缓存
+    //   ② 读 NDP 邻居缓存拿到 IPv6 + MAC（零流量，且自带 MAC）
+    struct V6Row {
+        QString ip, mac, vendor, via;
+        quint32 ifIndex = 0;
+        quint32 rttMs = 0;
+    };
+    QVector<V6Row> v6rows;
+    if (ipv6Enable) {
+        QHash<QString, V6Row> seen;
+        auto addV6 = [&](const Ipv6Discovery::Host &h) {
+            if (h.ip.isEmpty() || seen.contains(h.ip)) return;
+            V6Row r;
+            r.ip = h.ip;
+            r.mac = h.mac;
+            r.via = h.via;
+            r.ifIndex = h.ifIndex;
+            r.rttMs = h.rttMs;
+            if (!h.mac.isEmpty())
+                r.vendor = MacVendor::instance().lookup(h.mac);
+            seen.insert(h.ip, r);
+        };
+
+        const bool doNdp = (ipv6Mode != QStringLiteral("multicast"));
+        const bool doMc  = (ipv6Mode != QStringLiteral("ndp"));
+
+        if (doNdp) {
+            for (const auto &h : Ipv6Discovery::neighborCache())
+                addV6(h);
+        }
+        if (doMc) {
+            // 多播只在链路本地有意义：对每个接口的 link-local 源地址各发一次
+            for (const auto &s : Ipv6Discovery::localAddrs()) {
+                if (!s.linkLocal) continue;
+                for (const auto &h : Ipv6Discovery::probeMulticast(s, 800))
+                    addV6(h);
+            }
+        }
+
+        QList<QString> keys = seen.keys();
+        std::sort(keys.begin(), keys.end());
+        for (const QString &k : keys)
+            v6rows.append(seen.value(k));
+    }
     // QHash 无序：先按 IP 升序收集，保证输出稳定
     QVector<quint32> ips;
     ips.reserve(results.size());
@@ -383,6 +473,24 @@ int main(int argc, char *argv[])
             hosts.append(o);
         }
         root.insert(QStringLiteral("hosts"), hosts);
+        if (ipv6Enable) {
+            QJsonArray v6arr;
+            for (const V6Row &r : v6rows) {
+                QJsonObject o;
+                o.insert(QStringLiteral("ip"), r.ip);
+                if (!r.mac.isEmpty())
+                    o.insert(QStringLiteral("mac"), r.mac);
+                if (!r.vendor.isEmpty())
+                    o.insert(QStringLiteral("vendor"), r.vendor);
+                o.insert(QStringLiteral("via"), r.via);
+                o.insert(QStringLiteral("ifIndex"), qint64(r.ifIndex));
+                if (r.rttMs)
+                    o.insert(QStringLiteral("rttMs"), qint64(r.rttMs));
+                v6arr.append(o);
+            }
+            root.insert(QStringLiteral("ipv6Hosts"), v6arr);
+            root.insert(QStringLiteral("ipv6Alive"), v6rows.size());
+        }
         out << QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact)) << "\n";
         out.flush();
     } else {
@@ -427,6 +535,27 @@ int main(int argc, char *argv[])
                 << "\n";
         }
         }
+        // IPv6 段落（表格模式）
+        if (ipv6Enable) {
+            out << "\n" << QString::fromUtf8("IPv6 主机（NDP 邻居缓存 / 多播 ICMPv6 发现）\n");
+            if (v6rows.isEmpty()) {
+                out << QString::fromUtf8(
+                    "  未发现 IPv6 邻居（本机可能未启用 IPv6，或链路内暂无 IPv6 设备）\n");
+            } else {
+                out << padDisp(QStringLiteral("IPv6 地址"), 40) << ' '
+                    << padDisp(QStringLiteral("MAC 地址"), 19) << ' '
+                    << padDisp(QStringLiteral("厂商"), 26) << ' '
+                    << QStringLiteral("探测方式") << "\n";
+                out << QString(40 + 19 + 26 + 3 + 10, QLatin1Char('-')) << "\n";
+                for (const V6Row &r : v6rows) {
+                    out << padDisp(r.ip, 40) << ' '
+                        << padDisp(r.mac, 19) << ' '
+                        << padDisp(r.vendor, 26) << ' '
+                        << r.via << "\n";
+                }
+            }
+        }
+
         out << "\n";
         if (aborted)
             out << QString::fromUtf8("已中止: ");
